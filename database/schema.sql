@@ -1,0 +1,201 @@
+-- =====================================================================
+-- Library Management System - Database Schema
+-- Database: MySQL 8.0+
+-- =====================================================================
+
+DROP DATABASE IF EXISTS library_management_system;
+CREATE DATABASE library_management_system CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+USE library_management_system;
+
+-- ---------------------------------------------------------------------
+-- Table: admin
+-- Stores librarian / admin login credentials
+-- ---------------------------------------------------------------------
+CREATE TABLE admin (
+    admin_id      INT AUTO_INCREMENT PRIMARY KEY,
+    username      VARCHAR(50)  NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    full_name     VARCHAR(100) NOT NULL,
+    email         VARCHAR(100),
+    created_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ---------------------------------------------------------------------
+-- Table: students
+-- Stores student registration / login data
+-- ---------------------------------------------------------------------
+CREATE TABLE students (
+    student_id      INT AUTO_INCREMENT PRIMARY KEY,
+    roll_no         VARCHAR(20)  NOT NULL UNIQUE,
+    full_name       VARCHAR(100) NOT NULL,
+    email           VARCHAR(100) NOT NULL UNIQUE,
+    password_hash   VARCHAR(255) NOT NULL,
+    phone           VARCHAR(15),
+    course          VARCHAR(50),
+    address         VARCHAR(255),
+    registered_on   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    status          ENUM('ACTIVE', 'BLOCKED') DEFAULT 'ACTIVE'
+);
+
+-- ---------------------------------------------------------------------
+-- Table: categories
+-- Book categories / genres
+-- ---------------------------------------------------------------------
+CREATE TABLE categories (
+    category_id   INT AUTO_INCREMENT PRIMARY KEY,
+    category_name VARCHAR(50) NOT NULL UNIQUE
+);
+
+-- ---------------------------------------------------------------------
+-- Table: books
+-- Book inventory/catalog
+-- ---------------------------------------------------------------------
+CREATE TABLE books (
+    book_id          INT AUTO_INCREMENT PRIMARY KEY,
+    isbn             VARCHAR(20) UNIQUE,
+    title            VARCHAR(150) NOT NULL,
+    author           VARCHAR(100) NOT NULL,
+    category_id      INT,
+    publisher        VARCHAR(100),
+    publish_year     YEAR,
+    rack_no          VARCHAR(20),
+    total_copies     INT NOT NULL DEFAULT 1,
+    available_copies INT NOT NULL DEFAULT 1,
+    price            DECIMAL(8,2) DEFAULT 0.00,
+    added_on         TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (category_id) REFERENCES categories(category_id)
+        ON DELETE SET NULL,
+    CHECK (available_copies >= 0 AND available_copies <= total_copies)
+);
+
+-- Full-text index to make title/author search fast
+ALTER TABLE books ADD FULLTEXT INDEX ft_title_author (title, author);
+
+-- ---------------------------------------------------------------------
+-- Table: fine_settings
+-- Configurable library policy (single row table)
+-- ---------------------------------------------------------------------
+CREATE TABLE fine_settings (
+    setting_id        INT PRIMARY KEY DEFAULT 1,
+    loan_period_days  INT NOT NULL DEFAULT 14,
+    fine_per_day      DECIMAL(6,2) NOT NULL DEFAULT 5.00,
+    max_books_allowed INT NOT NULL DEFAULT 3
+);
+
+INSERT INTO fine_settings (setting_id, loan_period_days, fine_per_day, max_books_allowed)
+VALUES (1, 14, 5.00, 3);
+
+-- ---------------------------------------------------------------------
+-- Table: borrow_records
+-- One row per issued book; tracks issue/return/fine/status
+-- ---------------------------------------------------------------------
+CREATE TABLE borrow_records (
+    record_id     INT AUTO_INCREMENT PRIMARY KEY,
+    student_id    INT NOT NULL,
+    book_id       INT NOT NULL,
+    issue_date    DATE NOT NULL,
+    due_date      DATE NOT NULL,
+    return_date   DATE NULL,
+    fine_amount   DECIMAL(8,2) DEFAULT 0.00,
+    fine_paid     BOOLEAN DEFAULT FALSE,
+    status        ENUM('ISSUED', 'RETURNED') DEFAULT 'ISSUED',
+    issued_by     INT,                       -- admin_id who issued it
+    FOREIGN KEY (student_id) REFERENCES students(student_id) ON DELETE CASCADE,
+    FOREIGN KEY (book_id)    REFERENCES books(book_id)       ON DELETE RESTRICT,
+    FOREIGN KEY (issued_by)  REFERENCES admin(admin_id)      ON DELETE SET NULL
+);
+
+CREATE INDEX idx_borrow_student ON borrow_records(student_id);
+CREATE INDEX idx_borrow_book    ON borrow_records(book_id);
+CREATE INDEX idx_borrow_status  ON borrow_records(status);
+
+-- =====================================================================
+-- Seed data
+-- =====================================================================
+
+-- Default admin login -> username: admin | password: admin123
+-- (password_hash below is SHA-256 of "admin123", generated by utils.hash_password)
+INSERT INTO admin (username, password_hash, full_name, email)
+VALUES ('admin', '240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9',
+        'Library Administrator', 'admin@library.local');
+
+INSERT INTO categories (category_name) VALUES
+('Computer Science'), ('Fiction'), ('Mathematics'),
+('Physics'), ('Biography'), ('History'), ('Self-Help');
+
+INSERT INTO books (isbn, title, author, category_id, publisher, publish_year, rack_no, total_copies, available_copies, price) VALUES
+('9780132350884', 'Clean Code',                 'Robert C. Martin',   1, 'Prentice Hall',     2008, 'A1', 4, 4, 450.00),
+('9780201633610', 'Design Patterns',             'Erich Gamma',        1, 'Addison-Wesley',    1994, 'A1', 3, 3, 520.00),
+('9780262033848', 'Introduction to Algorithms',  'Thomas H. Cormen',   1, 'MIT Press',         2009, 'A2', 5, 5, 990.00),
+('9780451524935', '1984',                        'George Orwell',      2, 'Signet Classics',   1950, 'B1', 6, 6, 199.00),
+('9780141182803', 'Brave New World',              'Aldous Huxley',      2, 'Penguin Books',     1932, 'B1', 4, 4, 220.00),
+('9780070701809', 'Higher Engineering Mathematics','B.S. Grewal',      3, 'Khanna Publishers', 2017, 'C1', 5, 5, 650.00),
+('9780131495081', 'Concepts of Physics Part 1',  'H.C. Verma',         4, 'Bharati Bhawan',    2013, 'C2', 5, 5, 350.00),
+('9780062316097', 'Sapiens: A Brief History of Humankind', 'Yuval Noah Harari', 6, 'Harper', 2015, 'D1', 4, 4, 399.00),
+('9781591846303', 'The Lean Startup',            'Eric Ries',          7, 'Crown Business',    2011, 'D2', 3, 3, 299.00),
+('9780739360385', 'Steve Jobs',                  'Walter Isaacson',    5, 'Simon & Schuster',  2011, 'D1', 3, 3, 499.00);
+
+-- Sample student (password: student123)
+INSERT INTO students (roll_no, full_name, email, password_hash, phone, course, address)
+VALUES ('MCA2024001', 'Rahul Sharma', 'rahul.sharma@example.com',
+        '703b0a3d6ad75b649a28adde7d83c6251da457549263bc7ff45ec709b0a8448b',
+        '9876543210', 'MCA', 'Vadodara, Gujarat');
+
+-- =====================================================================
+-- Triggers: keep available_copies in sync automatically
+-- =====================================================================
+DELIMITER $$
+
+CREATE TRIGGER trg_after_issue
+AFTER INSERT ON borrow_records
+FOR EACH ROW
+BEGIN
+    IF NEW.status = 'ISSUED' THEN
+        UPDATE books SET available_copies = available_copies - 1
+        WHERE book_id = NEW.book_id;
+    END IF;
+END$$
+
+CREATE TRIGGER trg_after_return
+AFTER UPDATE ON borrow_records
+FOR EACH ROW
+BEGIN
+    IF OLD.status = 'ISSUED' AND NEW.status = 'RETURNED' THEN
+        UPDATE books SET available_copies = available_copies + 1
+        WHERE book_id = NEW.book_id;
+    END IF;
+END$$
+
+DELIMITER ;
+
+-- =====================================================================
+-- Useful views for reporting / dashboard
+-- =====================================================================
+
+-- Currently issued books with overdue status & live fine estimate
+CREATE OR REPLACE VIEW vw_active_issues AS
+SELECT
+    br.record_id,
+    s.student_id, s.full_name AS student_name, s.roll_no,
+    b.book_id, b.title, b.author,
+    br.issue_date, br.due_date,
+    DATEDIFF(CURDATE(), br.due_date) AS days_overdue,
+    CASE WHEN CURDATE() > br.due_date
+         THEN DATEDIFF(CURDATE(), br.due_date) * (SELECT fine_per_day FROM fine_settings WHERE setting_id = 1)
+         ELSE 0 END AS estimated_fine
+FROM borrow_records br
+JOIN students s ON s.student_id = br.student_id
+JOIN books b    ON b.book_id    = br.book_id
+WHERE br.status = 'ISSUED';
+
+-- Full borrow history (issued + returned) for reports
+CREATE OR REPLACE VIEW vw_borrow_history AS
+SELECT
+    br.record_id, s.full_name AS student_name, s.roll_no,
+    b.title, b.author,
+    br.issue_date, br.due_date, br.return_date,
+    br.fine_amount, br.status
+FROM borrow_records br
+JOIN students s ON s.student_id = br.student_id
+JOIN books b    ON b.book_id    = br.book_id
+ORDER BY br.issue_date DESC;
